@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Send,
   Award,
+  Loader2,
 } from "lucide-react";
 
 type Stage = "select" | "prep" | "speak" | "evaluating" | "result";
@@ -27,6 +28,11 @@ export default function HomePage() {
 
   const [timeLeft, setTimeLeft] = useState<number>(0);
   const [notes, setNotes] = useState<string>("");
+
+  // Natural AI Voice state
+  const [voiceName, setVoiceName] = useState<"Kore" | "Orus">("Kore");
+  const [ttsLoading, setTtsLoading] = useState(false);
+  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const [isRecording, setIsRecording] = useState(false);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
@@ -54,7 +60,17 @@ export default function HomePage() {
     return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
   };
 
-  const speakGerman = (text: string) => {
+  const stopAllSpeech = () => {
+    if (activeAudioRef.current) {
+      activeAudioRef.current.pause();
+      activeAudioRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  };
+
+  const fallbackBrowserSpeak = (text: string) => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
@@ -64,12 +80,41 @@ export default function HomePage() {
     }
   };
 
+  const speakGerman = async (text: string) => {
+    stopAllSpeech();
+    setTtsLoading(true);
+    try {
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, voiceName }),
+      });
+
+      if (!res.ok) throw new Error("TTS fallback");
+
+      const wavBlob = await res.blob();
+      const url = URL.createObjectURL(wavBlob);
+      const audio = new Audio(url);
+      activeAudioRef.current = audio;
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        activeAudioRef.current = null;
+      };
+      await audio.play();
+    } catch {
+      fallbackBrowserSpeak(text);
+    } finally {
+      setTtsLoading(false);
+    }
+  };
+
   const handleSelectExam = (exam: ExamLevelConfig) => {
     setSelectedExam(exam);
     setSelectedTask(exam.tasks[0]);
   };
 
   const startPreparation = () => {
+    stopAllSpeech();
     setErrorMsg(null);
     setAudioBlob(null);
     setAudioUrl(null);
@@ -80,6 +125,7 @@ export default function HomePage() {
   };
 
   const startSpeakingStage = async () => {
+    stopAllSpeech();
     setTimeLeft(selectedTask.speakTimeSec);
     setStage("speak");
     if (selectedTask.mode === "dialogue" && selectedTask.partnerOpeningDe) {
@@ -157,6 +203,7 @@ export default function HomePage() {
   };
 
   const submitForEvaluation = async () => {
+    stopAllSpeech();
     stopRecording();
     setStage("evaluating");
     setErrorMsg(null);
@@ -210,17 +257,34 @@ export default function HomePage() {
             Goethe-Zertifikat, telc, TestDaF va ÖSD og‘zaki imtihonlariga rasmiy mezonlar asosida tayyorlov
           </p>
         </div>
-        {stage !== "select" && (
-          <button
-            onClick={() => {
-              stopRecording();
-              setStage("select");
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 bg-white border rounded-lg hover:bg-slate-50"
-          >
-            <RotateCcw className="w-4 h-4" /> Imtihonni o‘zgartirish
-          </button>
-        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 bg-white border rounded-lg px-3 py-1.5 text-xs">
+            <Volume2 className="w-4 h-4 text-blue-600" />
+            <span className="text-slate-500">Ovoz:</span>
+            <select
+              value={voiceName}
+              onChange={(e) => setVoiceName(e.target.value as "Kore" | "Orus")}
+              className="font-semibold text-slate-800 bg-transparent outline-none cursor-pointer"
+            >
+              <option value="Kore">Ayol (Tabiiy)</option>
+              <option value="Orus">Erkak (Tabiiy)</option>
+            </select>
+          </div>
+
+          {stage !== "select" && (
+            <button
+              onClick={() => {
+                stopAllSpeech();
+                stopRecording();
+                setStage("select");
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 bg-white border rounded-lg hover:bg-slate-50"
+            >
+              <RotateCcw className="w-4 h-4" /> Imtihonni o‘zgartirish
+            </button>
+          )}
+        </div>
       </header>
 
       {errorMsg && (
@@ -350,7 +414,17 @@ export default function HomePage() {
           </div>
 
           <div className="p-4 bg-slate-50 rounded-xl border space-y-3">
-            <p className="font-medium text-slate-900">{selectedTask.instructionDe}</p>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <p className="font-medium text-slate-900 flex-1">{selectedTask.instructionDe}</p>
+              <button
+                onClick={() => speakGerman(selectedTask.instructionDe)}
+                disabled={ttsLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-blue-100 hover:bg-blue-200 text-blue-800 rounded-lg shrink-0 transition"
+              >
+                {ttsLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Volume2 className="w-3.5 h-3.5" />}
+                Topshiriqni tinglash
+              </button>
+            </div>
             <p className="text-sm text-slate-600 italic">{selectedTask.instructionUz}</p>
             <ul className="list-disc list-inside text-sm text-slate-700 space-y-1 pt-2">
               {selectedTask.bulletPoints.map((bp, idx) => (
@@ -419,10 +493,17 @@ export default function HomePage() {
 
           {selectedTask.mode === "dialogue" && (
             <div className="border rounded-xl p-4 bg-slate-50 space-y-3">
-              <div className="text-sm font-semibold text-slate-800 flex items-center gap-2">
-                <Volume2 className="w-4 h-4 text-blue-600" /> AI Imtihonchi bilan dialog
+              <div className="flex items-center justify-between">
+                <div className="text-sm font-semibold text-slate-800 flex items-center gap-2">
+                  <Volume2 className="w-4 h-4 text-blue-600" /> AI Imtihonchi bilan dialog
+                </div>
+                {ttsLoading && (
+                  <span className="text-xs text-blue-600 flex items-center gap-1">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Tabiiy ovoz tayyorlanmoqda...
+                  </span>
+                )}
               </div>
-              <div className="max-h-52 overflow-y-auto space-y-2 pr-1">
+              <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
                 {dialogueHistory.map((m, idx) => (
                   <div
                     key={idx}
@@ -432,9 +513,19 @@ export default function HomePage() {
                         : "bg-blue-600 text-white ml-8"
                     }`}
                   >
-                    <span className="text-[11px] font-bold uppercase block opacity-70 mb-0.5">
-                      {m.role === "partner" ? "Prüfer / Partner" : "Siz"}
-                    </span>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[11px] font-bold uppercase opacity-70">
+                        {m.role === "partner" ? "Prüfer / Partner" : "Siz"}
+                      </span>
+                      {m.role === "partner" && (
+                        <button
+                          onClick={() => speakGerman(m.text)}
+                          className="text-xs text-blue-600 hover:text-blue-800 inline-flex items-center gap-1"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" /> Tinglash
+                        </button>
+                      )}
+                    </div>
                     {m.text}
                   </div>
                 ))}
