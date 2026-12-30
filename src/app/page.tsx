@@ -2,34 +2,42 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import { EXAMS_DATA } from "@/data/exams";
-import { ExamLevelConfig, ExamTask, EvaluationResult } from "@/types/exam";
+import { ExamLevelConfig, ExamTask, EvaluationResult, TopicOption } from "@/types/exam";
+import { TestDafChart, OsdPictureScene } from "@/components/ExamVisuals";
+import { ResultView } from "@/components/ResultView";
 import {
   Mic,
   Square,
   Play,
   Clock,
-  CheckCircle2,
   AlertTriangle,
   Sparkles,
-  BookOpen,
   Volume2,
   RotateCcw,
   Send,
-  Award,
   Loader2,
+  Dices,
+  Users,
+  BarChart3,
+  Image as ImageIcon,
 } from "lucide-react";
 
 type Stage = "select" | "prep" | "speak" | "evaluating" | "result";
 
 export default function HomePage() {
   const [selectedExam, setSelectedExam] = useState<ExamLevelConfig>(EXAMS_DATA[2]);
+  const [customTasks, setCustomTasks] = useState<Record<string, ExamTask[]>>({});
   const [selectedTask, setSelectedTask] = useState<ExamTask>(EXAMS_DATA[2].tasks[0]);
+  const [chosenTopic, setChosenTopic] = useState<TopicOption | null>(null);
   const [stage, setStage] = useState<Stage>("select");
+
+  const [genMode, setGenMode] = useState<"monologue" | "dialogue" | "chart" | "picture">("monologue");
+  const [topicHint, setTopicHint] = useState("");
+  const [generatingTask, setGeneratingTask] = useState(false);
 
   const [timeLeft, setTimeLeft] = useState<number>(0);
   const [notes, setNotes] = useState<string>("");
 
-  // Natural AI Voice state
   const [voiceName, setVoiceName] = useState<"Kore" | "Orus">("Kore");
   const [ttsLoading, setTtsLoading] = useState(false);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -46,6 +54,8 @@ export default function HomePage() {
 
   const [result, setResult] = useState<EvaluationResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const availableTasks = [...(customTasks[selectedExam.id] || []), ...selectedExam.tasks];
 
   useEffect(() => {
     if ((stage === "prep" || stage === "speak") && timeLeft > 0) {
@@ -110,7 +120,49 @@ export default function HomePage() {
 
   const handleSelectExam = (exam: ExamLevelConfig) => {
     setSelectedExam(exam);
-    setSelectedTask(exam.tasks[0]);
+    const list = [...(customTasks[exam.id] || []), ...exam.tasks];
+    setSelectedTask(list[0]);
+    setChosenTopic(list[0].topicOptions?.[0] || null);
+    if (exam.provider === "TestDaF") setGenMode("chart");
+    else if (exam.id === "osd_b2") setGenMode("picture");
+    else setGenMode("monologue");
+  };
+
+  const handleSelectTask = (task: ExamTask) => {
+    setSelectedTask(task);
+    setChosenTopic(task.topicOptions?.[0] || null);
+  };
+
+  const generateNewTaskWithAi = async () => {
+    setGeneratingTask(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/generate-task", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: selectedExam.provider,
+          level: selectedExam.level,
+          preferredMode: genMode,
+          customTopicHint: topicHint.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.task) throw new Error(data.error || "Generatsiya xatosi");
+
+      const newTask: ExamTask = data.task;
+      setCustomTasks((prev) => ({
+        ...prev,
+        [selectedExam.id]: [newTask, ...(prev[selectedExam.id] || [])],
+      }));
+      setSelectedTask(newTask);
+      setChosenTopic(newTask.topicOptions?.[0] || null);
+      setTopicHint("");
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : "Yangi variant yaratib bo'lmadi");
+    } finally {
+      setGeneratingTask(false);
+    }
   };
 
   const startPreparation = () => {
@@ -120,6 +172,9 @@ export default function HomePage() {
     setAudioUrl(null);
     setNotes("");
     setDialogueHistory([]);
+    if (selectedTask.topicOptions && !chosenTopic) {
+      setChosenTopic(selectedTask.topicOptions[0]);
+    }
     setTimeLeft(selectedTask.prepTimeSec);
     setStage("prep");
   };
@@ -186,6 +241,7 @@ export default function HomePage() {
           provider: selectedExam.provider,
           level: selectedExam.level,
           taskInstruction: selectedTask.instructionDe,
+          partnerCard: selectedTask.partnerCard,
           history: updatedHistory,
           userMessage: msg,
         }),
@@ -228,6 +284,9 @@ export default function HomePage() {
         formData.append("examConfig", JSON.stringify(selectedExam));
         formData.append("task", JSON.stringify(selectedTask));
         formData.append("dialogueHistory", JSON.stringify(dialogueHistory));
+        if (chosenTopic) {
+          formData.append("chosenTopic", JSON.stringify(chosenTopic));
+        }
 
         const res = await fetch("/api/evaluate", {
           method: "POST",
@@ -246,9 +305,13 @@ export default function HomePage() {
     }, 500);
   };
 
+  const activeInstructionDe = chosenTopic ? chosenTopic.instructionDe : selectedTask.instructionDe;
+  const activeInstructionUz = chosenTopic ? chosenTopic.instructionUz : selectedTask.instructionUz;
+  const activeBullets = chosenTopic ? chosenTopic.bulletPoints : selectedTask.bulletPoints;
+
   return (
     <main className="max-w-5xl mx-auto px-4 py-8">
-      <header className="mb-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b pb-5">
+      <header className="mb-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b pb-5 print:hidden">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 flex items-center gap-2">
             🇩🇪 Deutsch Oral AI-Trenajyor
@@ -288,7 +351,7 @@ export default function HomePage() {
       </header>
 
       {errorMsg && (
-        <div className="mb-6 p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl flex items-center gap-3">
+        <div className="mb-6 p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl flex items-center gap-3 print:hidden">
           <AlertTriangle className="w-5 h-5 shrink-0" />
           <span className="text-sm">{errorMsg}</span>
         </div>
@@ -349,10 +412,52 @@ export default function HomePage() {
               </div>
             </div>
 
+            <div className="p-4 bg-gradient-to-r from-indigo-50 to-blue-50 border border-indigo-200 rounded-xl space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm font-bold text-indigo-950 flex items-center gap-2">
+                  <Dices className="w-4 h-4 text-indigo-600" /> Har safar yangi variant yaratish (AI Generator)
+                </div>
+                <span className="text-[11px] font-medium text-indigo-700 bg-white px-2.5 py-0.5 rounded-full border border-indigo-200">
+                  Cheksiz variantlar
+                </span>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <select
+                  value={genMode}
+                  onChange={(e) => setGenMode(e.target.value as typeof genMode)}
+                  className="px-3 py-2 text-xs font-medium bg-white border rounded-lg text-slate-800"
+                >
+                  <option value="monologue">Monolog / Taqdimot (Vortrag)</option>
+                  <option value="dialogue">Dialog / Juftlik bahsi (Partner)</option>
+                  {selectedExam.provider === "TestDaF" && (
+                    <option value="chart">TestDaF Grafik / Diagramma tahlili</option>
+                  )}
+                  {selectedExam.id === "osd_b2" && (
+                    <option value="picture">ÖSD B2 Rasmli tasvir (Bildbeschreibung)</option>
+                  )}
+                </select>
+                <input
+                  type="text"
+                  value={topicHint}
+                  onChange={(e) => setTopicHint(e.target.value)}
+                  placeholder="Ixtiyoriy mavzu (masalan: KI, Medizin, Umwelt)..."
+                  className="flex-1 px-3 py-2 text-xs bg-white border rounded-lg outline-none"
+                />
+                <button
+                  onClick={generateNewTaskWithAi}
+                  disabled={generatingTask}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-60"
+                >
+                  {generatingTask ? <Loader2 className="w-4 h-4 animate-spin" /> : <Dices className="w-4 h-4" />}
+                  Yangi variant yaratish
+                </button>
+              </div>
+            </div>
+
             <div>
               <h4 className="text-sm font-semibold text-slate-800 mb-2">2. Topshiriqni tanlang:</h4>
               <div className="space-y-2">
-                {selectedExam.tasks.map((task) => (
+                {availableTasks.map((task) => (
                   <label
                     key={task.id}
                     className={`flex items-start gap-3 p-4 rounded-xl border cursor-pointer transition ${
@@ -365,7 +470,7 @@ export default function HomePage() {
                       type="radio"
                       name="task"
                       checked={selectedTask.id === task.id}
-                      onChange={() => setSelectedTask(task)}
+                      onChange={() => handleSelectTask(task)}
                       className="mt-1"
                     />
                     <div className="flex-1">
@@ -374,6 +479,21 @@ export default function HomePage() {
                           {task.partLabel}
                         </span>
                         <span className="font-semibold text-slate-900">{task.title}</span>
+                        {task.isAiGenerated && (
+                          <span className="text-[11px] px-2 py-0.5 bg-indigo-100 text-indigo-800 font-semibold rounded-full">
+                            ✨ AI Yangi Variant
+                          </span>
+                        )}
+                        {task.chartData && (
+                          <span className="text-[11px] px-2 py-0.5 bg-emerald-100 text-emerald-800 font-semibold rounded-full inline-flex items-center gap-1">
+                            <BarChart3 className="w-3 h-3" /> Grafik
+                          </span>
+                        )}
+                        {task.visualScene && (
+                          <span className="text-[11px] px-2 py-0.5 bg-purple-100 text-purple-800 font-semibold rounded-full inline-flex items-center gap-1">
+                            <ImageIcon className="w-3 h-3" /> Rasm
+                          </span>
+                        )}
                         <span className="text-xs text-blue-600 font-medium">
                           ({task.mode === "dialogue" ? "AI Suhbatdosh bilan dialog" : "Monolog / Taqdimot"})
                         </span>
@@ -413,11 +533,58 @@ export default function HomePage() {
             </div>
           </div>
 
+          {selectedTask.topicOptions && selectedTask.topicOptions.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-sm font-bold text-slate-800">
+                Rasmiy qoida: Quyidagi 2 ta mavzudan BIRINI tanlang:
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {selectedTask.topicOptions.map((opt) => {
+                  const active = chosenTopic?.id === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      onClick={() => setChosenTopic(opt)}
+                      className={`text-left p-4 rounded-xl border transition ${
+                        active
+                          ? "border-blue-600 bg-blue-50 ring-2 ring-blue-600/20"
+                          : "border-slate-200 bg-slate-50 hover:border-slate-300"
+                      }`}
+                    >
+                      <div className="font-bold text-sm text-slate-900">{opt.titleDe}</div>
+                      <p className="text-xs text-slate-600 mt-1">{opt.instructionUz}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {selectedTask.chartData && <TestDafChart chart={selectedTask.chartData} />}
+          {selectedTask.visualScene && <OsdPictureScene scene={selectedTask.visualScene} />}
+
+          {selectedTask.partnerCard && (
+            <div className="p-4 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-1.5 text-xs">
+              <div className="font-bold text-indigo-950 flex items-center gap-1.5 text-sm">
+                <Users className="w-4 h-4 text-indigo-600" /> Juftlik / Partner kartochkasi (Rollenkarte)
+              </div>
+              <div>
+                <strong>AI Hamkor roli:</strong> {selectedTask.partnerCard.partnerRoleDe}
+              </div>
+              <div>
+                <strong>Hamkor pozitsiyasi:</strong> {selectedTask.partnerCard.partnerStanceDe}
+              </div>
+              <div>
+                <strong>Sizning vazifangiz:</strong> {selectedTask.partnerCard.candidateRoleDe}
+              </div>
+            </div>
+          )}
+
           <div className="p-4 bg-slate-50 rounded-xl border space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <p className="font-medium text-slate-900 flex-1">{selectedTask.instructionDe}</p>
+              <p className="font-medium text-slate-900 flex-1">{activeInstructionDe}</p>
               <button
-                onClick={() => speakGerman(selectedTask.instructionDe)}
+                onClick={() => speakGerman(activeInstructionDe)}
                 disabled={ttsLoading}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-blue-100 hover:bg-blue-200 text-blue-800 rounded-lg shrink-0 transition"
               >
@@ -425,9 +592,9 @@ export default function HomePage() {
                 Topshiriqni tinglash
               </button>
             </div>
-            <p className="text-sm text-slate-600 italic">{selectedTask.instructionUz}</p>
+            <p className="text-sm text-slate-600 italic">{activeInstructionUz}</p>
             <ul className="list-disc list-inside text-sm text-slate-700 space-y-1 pt-2">
-              {selectedTask.bulletPoints.map((bp, idx) => (
+              {activeBullets.map((bp, idx) => (
                 <li key={idx}>{bp}</li>
               ))}
             </ul>
@@ -438,10 +605,10 @@ export default function HomePage() {
               Qoralama / Stichpunkte (to‘liq gap emas, faqat kalit so‘zlar yozing):
             </label>
             <textarea
-              rows={5}
+              rows={4}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Masalan: Einleitung -> Statistik / Pro: Flexibilität / Kontra: Einsamkeit -> Fazit..."
+              placeholder="Masalan: Einleitung -> Grafik/Bild -> Pro & Kontra -> Fazit..."
               className="w-full p-3 border rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none"
             />
           </div>
@@ -468,7 +635,9 @@ export default function HomePage() {
                 <span className="text-xs font-bold text-red-600 uppercase">
                   {isRecording ? "Ovoz yozilmoqda..." : "Yozish to'xtatilgan"}
                 </span>
-                <h2 className="text-lg font-bold text-slate-900">{selectedTask.title}</h2>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {chosenTopic ? chosenTopic.titleDe : selectedTask.title}
+                </h2>
               </div>
             </div>
             <div className="flex items-center gap-2 px-4 py-2 bg-red-50 text-red-700 rounded-xl font-mono font-bold text-lg">
@@ -476,11 +645,14 @@ export default function HomePage() {
             </div>
           </div>
 
+          {selectedTask.chartData && <TestDafChart chart={selectedTask.chartData} />}
+          {selectedTask.visualScene && <OsdPictureScene scene={selectedTask.visualScene} />}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="p-4 bg-slate-50 rounded-xl border text-sm space-y-2">
               <div className="font-semibold text-slate-800">Topshiriq punktlari:</div>
               <ul className="list-disc list-inside text-slate-700 space-y-1">
-                {selectedTask.bulletPoints.map((bp, i) => (
+                {activeBullets.map((bp, i) => (
                   <li key={i}>{bp}</li>
                 ))}
               </ul>
@@ -548,9 +720,6 @@ export default function HomePage() {
                   <Send className="w-4 h-4" />
                 </button>
               </div>
-              <p className="text-[11px] text-slate-500">
-                Maslahat: Ovozli yozuv butun suhbat davomida yozilmoqda — baland ovozda gapiring!
-              </p>
             </div>
           )}
 
@@ -601,152 +770,12 @@ export default function HomePage() {
       )}
 
       {stage === "result" && result && (
-        <div className="space-y-6">
-          <div
-            className={`p-6 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-              result.passed
-                ? "bg-emerald-50 border-emerald-200"
-                : "bg-rose-50 border-rose-200"
-            }`}
-          >
-            <div>
-              <div className="flex items-center gap-2">
-                <Award className={`w-6 h-6 ${result.passed ? "text-emerald-600" : "text-rose-600"}`} />
-                <span className="text-sm font-bold uppercase tracking-wide">
-                  {result.passed ? "Imtihondan muvaffaqiyatli o‘tdingiz!" : "Qo‘shimcha tayyorgarlik zarur"}
-                </span>
-              </div>
-              <h2 className="text-3xl font-extrabold text-slate-900 mt-1">
-                {result.total_score} / {result.max_score} ball
-              </h2>
-              <p className="text-sm text-slate-700 mt-1">
-                Taxminiy baholangan daraja: <strong>{result.estimated_level}</strong>
-              </p>
-            </div>
-            <button
-              onClick={() => setStage("select")}
-              className="px-5 py-2.5 bg-white border rounded-xl font-semibold text-sm hover:bg-slate-50 shadow-sm"
-            >
-              Yana mashq qilish
-            </button>
-          </div>
-
-          <div className="bg-white border rounded-2xl p-6 shadow-sm space-y-4">
-            <h3 className="text-lg font-bold text-slate-900">Rasmiy mezonlar bo‘yicha tahlil</h3>
-            <div className="space-y-3">
-              {result.criteria_breakdown.map((c, idx) => {
-                const pct = c.max_score > 0 ? Math.round((c.score / c.max_score) * 100) : 0;
-                return (
-                  <div key={idx} className="p-3.5 bg-slate-50 rounded-xl border border-slate-100">
-                    <div className="flex justify-between text-sm font-semibold mb-1">
-                      <span>
-                        {c.criterion} <span className="text-xs text-slate-500">({c.grade_band})</span>
-                      </span>
-                      <span>
-                        {c.score} / {c.max_score}
-                      </span>
-                    </div>
-                    <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden mb-2">
-                      <div className="h-full bg-blue-600 rounded-full" style={{ width: `${pct}%` }} />
-                    </div>
-                    <p className="text-xs text-slate-600">{c.comment_uz}</p>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="bg-white border rounded-2xl p-6 shadow-sm space-y-2">
-              <h3 className="text-base font-bold text-slate-900">Talaffuz va nutq ravonligi</h3>
-              <p className="text-sm text-slate-700 leading-relaxed">{result.pronunciation_and_fluency_uz}</p>
-            </div>
-            <div className="bg-white border rounded-2xl p-6 shadow-sm space-y-2">
-              <h3 className="text-base font-bold text-slate-900">Sizning nutqingiz (Transkript)</h3>
-              <p className="text-sm text-slate-600 italic leading-relaxed">{result.transcript}</p>
-            </div>
-          </div>
-
-          {result.error_corrections?.length > 0 && (
-            <div className="bg-white border rounded-2xl p-6 shadow-sm space-y-4">
-              <h3 className="text-lg font-bold text-slate-900">
-                Xatolar tahlili va yuqori darajali variantlar
-              </h3>
-              <div className="space-y-3">
-                {result.error_corrections.map((err, idx) => (
-                  <div key={idx} className="p-4 rounded-xl border bg-slate-50 space-y-1.5 text-sm">
-                    <div className="text-rose-700">
-                      <strong>Siz aytdingiz:</strong> <span className="line-through">{err.spoken}</span>
-                    </div>
-                    <div className="text-emerald-700">
-                      <strong>To‘g‘ri variant:</strong> {err.corrected}
-                    </div>
-                    <div className="text-blue-700">
-                      <strong>Imtihon darajasida (tavsiya):</strong> {err.upgraded_version}
-                    </div>
-                    <p className="text-xs text-slate-600 pt-1">{err.explanation_uz}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="bg-slate-900 text-white rounded-2xl p-6 space-y-5">
-            <h3 className="text-xl font-bold flex items-center gap-2">
-              <BookOpen className="w-5 h-5 text-amber-400" />
-              Yakuniy tavsiyalar: Nimalarga e’tibor berishingiz kerak?
-            </h3>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="bg-slate-800/80 p-4 rounded-xl space-y-2">
-                <h4 className="font-semibold text-emerald-400 text-sm flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4" /> Kuchli tomonlaringiz
-                </h4>
-                <ul className="list-disc list-inside text-sm text-slate-200 space-y-1">
-                  {result.recommendations_uz.strengths.map((s, i) => (
-                    <li key={i}>{s}</li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="bg-slate-800/80 p-4 rounded-xl space-y-2">
-                <h4 className="font-semibold text-amber-400 text-sm flex items-center gap-1.5">
-                  <AlertTriangle className="w-4 h-4" /> Alohida e’tibor bering!
-                </h4>
-                <ul className="list-disc list-inside text-sm text-slate-200 space-y-1">
-                  {result.recommendations_uz.critical_focus_areas.map((c, i) => (
-                    <li key={i}>{c}</li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-
-            {result.recommendations_uz.recommended_redemittel?.length > 0 && (
-              <div className="bg-slate-800/80 p-4 rounded-xl space-y-2">
-                <h4 className="font-semibold text-blue-300 text-sm">
-                  Keyingi safar ishlatish uchun tayyor iboralar (Redemittel):
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {result.recommendations_uz.recommended_redemittel.map((r, i) => (
-                    <div key={i} className="p-2.5 bg-slate-900/70 rounded-lg text-xs">
-                      <div className="font-bold text-white">"{r.phrase}"</div>
-                      <div className="text-slate-400 mt-0.5">{r.usage_uz}</div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="bg-slate-800/80 p-4 rounded-xl space-y-2">
-              <h4 className="font-semibold text-white text-sm">Keyingi mashg‘ulotlar rejasi:</h4>
-              <ol className="list-decimal list-inside text-sm text-slate-200 space-y-1">
-                {result.recommendations_uz.next_step_plan.map((step, i) => (
-                  <li key={i}>{step}</li>
-                ))}
-              </ol>
-            </div>
-          </div>
-        </div>
+        <ResultView
+          result={result}
+          selectedExam={selectedExam}
+          taskTitle={chosenTopic ? chosenTopic.titleDe : selectedTask.title}
+          onRestart={() => setStage("select")}
+        />
       )}
     </main>
   );

@@ -15,6 +15,7 @@ export async function POST(req: NextRequest) {
     const examJsonStr = formData.get("examConfig") as string;
     const taskJsonStr = formData.get("task") as string;
     const dialogueHistoryStr = formData.get("dialogueHistory") as string | null;
+    const chosenTopicStr = formData.get("chosenTopic") as string | null;
 
     if (!examJsonStr || !taskJsonStr) {
       return NextResponse.json({ error: "Imtihon ma'lumotlari to'liq emas" }, { status: 400 });
@@ -23,6 +24,7 @@ export async function POST(req: NextRequest) {
     const examConfig = JSON.parse(examJsonStr);
     const task = JSON.parse(taskJsonStr);
     const dialogueHistory = dialogueHistoryStr ? JSON.parse(dialogueHistoryStr) : [];
+    const chosenTopic = chosenTopicStr ? JSON.parse(chosenTopicStr) : null;
 
     const ai = new GoogleGenAI({ apiKey });
     const model = process.env.GEMINI_MODEL || "gemini-4-hydrogen";
@@ -49,12 +51,28 @@ export async function POST(req: NextRequest) {
       )
       .join("\n");
 
+    const activeInstruction = chosenTopic ? `${chosenTopic.titleDe}: ${chosenTopic.instructionDe}` : task.instructionDe;
+    const activeBullets = chosenTopic ? chosenTopic.bulletPoints : task.bulletPoints;
+
+    let visualContext = "";
+    if (task.chartData) {
+      visualContext = `\nGRAFIK MA'LUMOTLARI (Nomzod ushbu raqam va tendensiyalarni to'g'ri aytishi kerak):
+Sarlavha: ${task.chartData.titleDe} (${task.chartData.unit})
+Kategoriyalar: ${task.chartData.labels.join(", ")}
+Ma'lumotlar: ${task.chartData.series.map((s: { name: string; values: number[] }) => `${s.name}: [${s.values.join(", ")}]`).join(" | ")}`;
+    }
+    if (task.visualScene) {
+      visualContext += `\nRASM TAFSILOTI (ÖSD Bildbeschreibung - nomzod shu rasmni tasvirlashi kerak):
+Rasm sarlavhasi: ${task.visualScene.titleDe}
+Rasmda nima bor: ${task.visualScene.elementsSummaryForAi}`;
+    }
+
     const promptText = `Imtihon: ${examConfig.provider}
 Daraja: ${examConfig.level}
 Umumiy maksimal ball: ${examConfig.maxScore} (O'tish chegarasi: ${examConfig.passingScore})
 Topshiriq (${task.partLabel} - ${task.title}):
-${task.instructionDe}
-Punktlar: ${task.bulletPoints.join(", ")}
+${activeInstruction}
+Punktlar: ${activeBullets.join(", ")}${visualContext}
 
 Rasmiy mezonlar:
 ${criteriaList}
@@ -106,7 +124,7 @@ Iltimos, nomzodning audio nutqini (talaffuz, pauzalar, urg'u, grammatika, leksik
     parts.push({ text: promptText });
 
     const systemInstruction = `Siz sertifikatlangan nemis tili (DaF) imtihonchisisiz (Goethe, telc, TestDaF, ÖSD eksperti).
-Barcha ballar rasmiy mezonlarga qat'iy mos bo'lishi, barcha izoh va tavsiyalar esa o'quvchiga tushunarli, motivatsion va aniq O'ZBEK tilida yozilishi shart. Nemischa misollar va Redemittel iboralar nemis tilida qoladi. Agar nomzod umuman gapirmagan yoki mavzudan chetga chiqqan bo'lsa, adolatli past ball qo'ying.`;
+Barcha ballar rasmiy mezonlarga qat'iy mos bo'lishi, barcha izoh va tavsiyalar esa o'quvchiga tushunarli, motivatsion va aniq O'ZBEK tilida yozilishi shart. Nemischa misollar va Redemittel iboralar nemis tilida qoladi. Agar grafik yoki rasm berilgan bo'lsa, nomzod grafikdagi raqam/tendensiyalarni yoki rasmdagi detallarni to'g'ri aytganini albatta tekshiring.`;
 
     const response = await ai.models.generateContent({
       model,

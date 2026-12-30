@@ -10,18 +10,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "GEMINI_API_KEY sozlanmagan" }, { status: 500 });
     }
 
-    const { provider, level, taskInstruction, history, userMessage } = await req.json();
+    const { provider, level, taskInstruction, partnerCard, history, userMessage } = await req.json();
 
     const ai = new GoogleGenAI({ apiKey });
     const model = process.env.GEMINI_MODEL || "gemini-4-hydrogen";
 
+    const cardContext = partnerCard
+      ? `\nDeine Rollenkarte:
+- Deine Rolle: ${partnerCard.partnerRoleDe}
+- Deine Haltung / Argumente: ${partnerCard.partnerStanceDe}`
+      : "";
+
     const systemPrompt = `Du bist ein freundlicher, aber realistischer Prüfungspartner / Prüfer bei der mündlichen Deutschprüfung "${provider}" auf dem Niveau "${level}".
-Aufgabe: ${taskInstruction}
+Aufgabe: ${taskInstruction}${cardContext}
 
 Regeln:
-1. Antworte IMMER auf Deutsch, passend zum Niveau ${level} (bei A1/A2 sehr einfach und langsam, bei B2/C1 differenziert mit höflichen Gegenargumenten).
+1. Antworte IMMER auf Deutsch, passend zum Niveau ${level} (bei A1/A2 sehr einfach und langsam, bei B2/C1 differenziert mit höflichen Gegenargumenten gemäß deiner Rollenkarte).
 2. Halte deine Antworten kurz und natürlich (2 bis 4 Sätze), damit der Kandidat viel Sprechzeit hat.
-3. Stelle am Ende oft eine passende Rückfrage oder bringe einen realistischen Einwand, um das Gespräch am Laufen zu halten.
+3. Stelle am Ende oft eine passende Rückfrage oder bringe einen realistischen Einwand.
 4. Korrigiere den Kandidaten während des Gesprächs NICHT direkt — bleib in deiner Rolle!`;
 
     const conversationText = (history || [])

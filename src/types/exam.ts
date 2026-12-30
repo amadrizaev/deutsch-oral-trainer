@@ -8,6 +8,48 @@ export interface CriterionSpec {
   vetoOnZero?: boolean;
 }
 
+export interface TopicOption {
+  id: string;
+  titleDe: string;
+  instructionDe: string;
+  instructionUz: string;
+  bulletPoints: string[];
+}
+
+export interface PartnerCard {
+  partnerRoleDe: string;
+  partnerStanceDe: string;
+  candidateRoleDe: string;
+}
+
+export interface ChartData {
+  type: "bar" | "line";
+  titleDe: string;
+  subtitleDe: string;
+  unit: string;
+  sourceDe: string;
+  labels: string[];
+  series: {
+    name: string;
+    values: number[];
+    color?: string;
+  }[];
+}
+
+export type SceneId =
+  | "homeoffice_family"
+  | "city_traffic_bikes"
+  | "multigeneration_house"
+  | "university_digital"
+  | "consumer_packaging";
+
+export interface VisualScene {
+  sceneId: SceneId;
+  titleDe: string;
+  captionDe: string;
+  elementsSummaryForAi: string;
+}
+
 export interface ExamTask {
   id: string;
   partLabel: string;
@@ -19,6 +61,11 @@ export interface ExamTask {
   instructionUz: string;
   bulletPoints: string[];
   partnerOpeningDe?: string;
+  topicOptions?: TopicOption[];
+  partnerCard?: PartnerCard;
+  chartData?: ChartData;
+  visualScene?: VisualScene;
+  isAiGenerated?: boolean;
 }
 
 export interface ExamLevelConfig {
